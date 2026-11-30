@@ -328,6 +328,8 @@ cmd_update() {
     local devel=0
     local update_all=0
     local aur_error=""
+    local reason=""
+    local asdeps=0
 
     while (($# > 0)); do
         case "$1" in
@@ -471,7 +473,13 @@ cmd_update() {
     start_sudo_keepalive || return 1
 
     for pkg in "${selected[@]}"; do
-        pkg_build_and_install "$pkg" explicit || return 1
+        reason=$(manifest_get_reason "$pkg" || true)
+        asdeps=0
+        if [[ $reason == "dependency" ]]; then
+            asdeps=1
+        fi
+        # force=1: an update must rebuild even when the dependency is already satisfied
+        pkg_build_and_install "$pkg" "$reason" "$asdeps" 1 || return 1
     done
 
     log_ok "Update complete."
