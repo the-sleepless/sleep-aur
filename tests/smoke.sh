@@ -82,6 +82,51 @@ jq -n \
 output=$("${ROOT}/src/sleep-aur" list 2>&1)
 assert_contains "$output" "bash" "manifest"
 
+printf '==> Update preserves dependency reason\n'
+jq -n \
+    --arg pkgname "dep-pkg" \
+    --arg version "1.0-1" \
+    '{
+        schema: 1,
+        pkgbase: $pkgname,
+        pkgname: $pkgname,
+        version: $version,
+        installed_at: "2026-01-01T00:00:00Z",
+        aur_commit: "abc123",
+        reason: "dependency",
+        depends: []
+    }' > "${SLEEP_AUR_STATE_DIR}/db/dep-pkg.json"
+
+capture="${TMP_ROOT}/update-args"
+(
+    # shellcheck source=/dev/null
+    source "${ROOT}/src/lib/core.sh"
+    # shellcheck source=/dev/null
+    source "${ROOT}/src/lib/aur.sh"
+    # shellcheck source=/dev/null
+    source "${ROOT}/src/lib/ui.sh"
+    # shellcheck source=/dev/null
+    source "${ROOT}/src/lib/manifest.sh"
+    # shellcheck source=/dev/null
+    source "${ROOT}/src/lib/commands.sh"
+
+    require_arch() { return 0; }
+    require_cmds() { return 0; }
+    acquire_lock() { return 0; }
+    start_sudo_keepalive() { return 0; }
+    manifest_prune() { return 0; }
+    installed_version() { printf '1.0-1'; }
+    version_compare() { printf '1'; }
+    aur_info_json() {
+        printf '{"type":"success","resultcount":1,"results":[{"Name":"dep-pkg","Version":"2.0-1"}]}'
+    }
+    pkg_build_and_install() { printf '%s\n' "$*" > "$capture"; }
+
+    cmd_update --all >/dev/null 2>&1
+)
+capture_content=$(<"$capture")
+assert_contains "$capture_content" "dep-pkg dependency 1 1" "update reason"
+
 printf '==> Local installer\n'
 PREFIX="${TMP_ROOT}/prefix" "${ROOT}/installer.sh" --local --yes >/dev/null
 output=$("${TMP_ROOT}/prefix/bin/sleep-aur" --version)
