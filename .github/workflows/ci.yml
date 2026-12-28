@@ -24,9 +24,28 @@ jobs:
           bash -n src/sleep-aur
           bash -n src/lib/*.sh
           bash -n tests/smoke.sh
+          bash -n tests/build.sh
 
       - name: ShellCheck
-        run: shellcheck -x -S error installer.sh src/sleep-aur src/lib/*.sh tests/smoke.sh
+        run: shellcheck -x -S error installer.sh src/sleep-aur src/lib/*.sh tests/smoke.sh tests/build.sh
 
       - name: Smoke test
         run: ./tests/smoke.sh
+
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm git jq
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # makepkg refuses to run as root.
+      - name: Build test packages
+        run: |
+          useradd -m builder
+          cp -r . /tmp/sleep-aur
+          chown -R builder /tmp/sleep-aur
+          runuser -u builder -- /tmp/sleep-aur/tests/build.sh

@@ -9,7 +9,7 @@ sleep-aur - minimalist AUR helper
 
 USAGE:
   sleep-aur [GLOBAL OPTIONS] <COMMAND> [ARGUMENTS]
-  sleep-aur                     Open interactive mode
+  sleep-aur                     Open the menu
 
 COMMANDS:
   install <package...>          Search, build, and install AUR packages.
@@ -40,8 +40,15 @@ GLOBAL OPTIONS:
   -V, --version     Show the version.
   -h, --help        Show this help.
 
+In a terminal, choices open as a list you can move through and filter.
+Set SLEEP_AUR_UI=plain for numbered prompts.
+
 INSTALL OPTIONS:
-  --edit            Open the PKGBUILD in the editor before building.
+  --edit            Also open the PKGBUILD in the editor before building.
+
+REVIEW:
+  Package files are shown before the first build, and changes to them before
+  updates. -y skips this; SLEEP_AUR_REVIEW=0 in the config turns it off.
 
 EXAMPLES:
   sleep-aur search brave
@@ -82,13 +89,23 @@ select_many() {
         return 1
     fi
 
+    if tui_available; then
+        TUI_ITEMS=("${items[@]}")
+        TUI_DETAILS=()
+        tui_select "$prompt" 1 || return 1
+        for i in "${TUI_PICKED[@]}"; do
+            SELECTED+=("${items[i]}")
+        done
+        return 0
+    fi
+
     for i in "${!items[@]}"; do
         printf '  %2d) %s\n' "$((i + 1))" "${items[$i]}"
     done
     printf '\n'
     printf 'Hint: enter multiple numbers (e.g. 1 2) or "all".\n'
 
-    read -r -p "${prompt} (0 cancela) > " choice || return 1
+    read -r -p "${prompt} (0 cancels) > " choice || return 1
 
     case "$choice" in
         ""|0)
@@ -407,13 +424,16 @@ cmd_update() {
         return 1
     fi
 
-    declare -A latest_versions=()
-    while IFS=$'\t' read -r pkg latest; do
+    local -A latest_versions=()
+    local -A pkg_bases=()
+    local base=""
+    while IFS=$'\t' read -r pkg latest base; do
         if [[ -n $pkg ]]; then
             latest_versions["$pkg"]=$latest
+            pkg_bases["$pkg"]=$base
         fi
     done < <(
-        jq -r '.results[] | [.Name, .Version] | @tsv' <<<"$json" 2>/dev/null
+        jq -r '.results[] | [.Name, .Version, (.PackageBase // .Name)] | @tsv' <<<"$json" 2>/dev/null
     )
 
     for pkg in "${managed[@]}"; do
@@ -472,15 +492,40 @@ cmd_update() {
 
     start_sudo_keepalive || return 1
 
+    # Split packages come out of one build, so group them by package base.
+    local -a bases=()
+    local -a failed=()
+    local -A members=()
+    local -A explicit=()
+    # Read by manifest_write: an update never changes why a package is installed.
+    local AUR_KEEP_REASON=1
+
     for pkg in "${selected[@]}"; do
+        base=${pkg_bases[$pkg]:-$pkg}
+        [[ -n ${members[$base]:-} ]] || bases+=("$base")
+        members[$base]+="${members[$base]:+ }${pkg}"
         reason=$(manifest_get_reason "$pkg" || true)
-        asdeps=0
-        if [[ $reason == "dependency" ]]; then
-            asdeps=1
+        [[ $reason == "dependency" ]] || explicit[$base]=1
+    done
+
+    for base in "${bases[@]}"; do
+        pkg=${members[$base]%% *}
+        reason="dependency"
+        asdeps=1
+        if [[ -n ${explicit[$base]:-} ]]; then
+            reason="explicit"
+            asdeps=0
         fi
         # force=1: an update must rebuild even when the dependency is already satisfied
-        pkg_build_and_install "$pkg" "$reason" "$asdeps" 1 || return 1
+        if ! pkg_build_and_install "$pkg" "$reason" "$asdeps" 1; then
+            failed+=("${members[$base]}")
+        fi
     done
+
+    if ((${#failed[@]} > 0)); then
+        log_error "Not updated: ${failed[*]}"
+        return 1
+    fi
 
     log_ok "Update complete."
     log_info "Repository packages are updated with: sudo pacman -Syu"
@@ -497,6 +542,7 @@ cmd_search() {
     query="$*"
     require_cmds jq curl || return 1
     aur_search "$query" || return 1
+    aur_print_results
     printf '\nHint: to install, use "install <name>" or "install -y <name>".\n'
 }
 
@@ -801,6 +847,11 @@ cmd_logs() {
 
     if ((${#files[@]} == 1)); then
         log_file=${files[0]}
+    elif tui_available; then
+        TUI_ITEMS=("${files[@]##*/}")
+        TUI_DETAILS=("${files[@]}")
+        tui_select "Build logs" 0 || return 0
+        log_file=${files[TUI_PICKED[0]]}
     else
         section "Build logs"
         for i in "${!files[@]}"; do
@@ -843,6 +894,15 @@ cmd_self() {
             printf 'Logs:   %s\n' "$LOG_DIR"
             ;;
         update|uninstall)
+            local package
+            if package=$(owner_package); then
+                log_error "sleep-aur is part of the ${package} package. Update or remove it with that package."
+                if [[ $package == zzzyra-system ]]; then
+                    log_info "On Zzzyra, update it with: sudo zzzyra-update"
+                fi
+                return 1
+            fi
+
             require_cmds curl sha256sum || return 1
 
             if ! prompt_yes_no "Download and run the latest installer from GitHub?" "n"; then
@@ -878,6 +938,19 @@ cmd_self() {
             if ! (cd "$tmp" && sha256sum -c "installer.sh.sha256"); then
                 log_error "Invalid installer checksum."
                 return 1
+            fi
+
+            if [[ -s ${SLEEP_AUR_ROOT}/release-key.asc ]]; then
+                if ! curl -fsSL \
+                    --retry 3 \
+                    --connect-timeout 10 \
+                    --max-time 30 \
+                    -o "${installer}.sig" \
+                    "https://github.com/${SLEEP_AUR_REPO}/releases/latest/download/installer.sh.sig" ||
+                    ! verify_signature "$installer" "${installer}.sig"; then
+                    log_error "The installer signature could not be verified."
+                    return 1
+                fi
             fi
 
             if [[ $action == "uninstall" ]]; then
@@ -1032,6 +1105,10 @@ main() {
     done
 
     if (($# == 0)); then
+        if tui_available; then
+            tui_home
+            return 0
+        fi
         repl
         return 0
     fi

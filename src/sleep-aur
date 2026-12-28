@@ -9,6 +9,8 @@ source "${SLEEP_AUR_ROOT}/lib/ui.sh"
 source "${SLEEP_AUR_ROOT}/lib/core.sh"
 source "${SLEEP_AUR_ROOT}/lib/manifest.sh"
 source "${SLEEP_AUR_ROOT}/lib/aur.sh"
+source "${SLEEP_AUR_ROOT}/lib/review.sh"
+source "${SLEEP_AUR_ROOT}/lib/tui.sh"
 source "${SLEEP_AUR_ROOT}/lib/pkg.sh"
 source "${SLEEP_AUR_ROOT}/lib/commands.sh"
 

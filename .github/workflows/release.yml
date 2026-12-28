@@ -34,6 +34,24 @@ jobs:
           )
           sha256sum installer.sh > dist/installer.sh.sha256
 
+      - name: Sign
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RELEASE_SIGNING_KEY" ]]; then
+            if [[ -s src/release-key.asc ]]; then
+              echo "src/release-key.asc exists but the RELEASE_SIGNING_KEY secret is missing" >&2
+              exit 1
+            fi
+            echo "No signing key configured; the release is not signed."
+            exit 0
+          fi
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --import <<<"$RELEASE_SIGNING_KEY"
+          gpg --batch --detach-sign -o dist/sleep-aur.tar.gz.sig dist/sleep-aur.tar.gz
+          gpg --batch --detach-sign -o dist/installer.sh.sig installer.sh
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -41,5 +59,6 @@ jobs:
             dist/sleep-aur.tar.gz
             dist/sleep-aur.tar.gz.sha256
             dist/installer.sh.sha256
+            dist/*.sig
             installer.sh
           generate_release_notes: true

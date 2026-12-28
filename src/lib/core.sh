@@ -28,7 +28,7 @@ LOG_RETENTION=${LOG_RETENTION:-20}
 INSTALL_DEBUG=${INSTALL_DEBUG:-0}
 AUR_RPC=${AUR_RPC:-https://aur.archlinux.org/rpc}
 AUR_GIT_URL=${AUR_GIT_URL:-https://aur.archlinux.org}
-SLEEP_AUR_REVIEW=${SLEEP_AUR_REVIEW:-0}
+SLEEP_AUR_REVIEW=${SLEEP_AUR_REVIEW:-1}
 UPDATE_CHECK=${UPDATE_CHECK:-1}
 UPDATE_CHECK_INTERVAL=${UPDATE_CHECK_INTERVAL:-7200}
 MAKEPKG_FLAGS=(-c --noconfirm)
@@ -40,6 +40,7 @@ QUIET=${QUIET:-0}
 EDIT_PKGBUILD=${EDIT_PKGBUILD:-0}
 AUR_VISIT_STACK=${AUR_VISIT_STACK:-}
 AUR_BUILD_COMMIT=""
+AUR_PROVIDER=""
 SUDO_KEEPALIVE_PID=""
 TEMP_DIRS=()
 
@@ -54,6 +55,9 @@ cleanup() {
         [[ -n $dir ]] && rm -rf -- "$dir" 2>/dev/null || true
     done
     stop_sudo_keepalive
+    if declare -F tui_leave >/dev/null; then
+        tui_leave
+    fi
 }
 
 trap cleanup EXIT
@@ -223,6 +227,19 @@ version_compare() {
     fi
 }
 
+# Checks a downloaded release file against the signing key shipped with this
+# copy. Without a key there is nothing to check against.
+verify_signature() {
+    local file=$1
+    local signature=$2
+    local key="${SLEEP_AUR_ROOT}/release-key.asc"
+
+    [[ -s $key ]] || return 0
+    require_cmds gpg gpgv || return 1
+    gpg --batch --yes --dearmor -o "${file}.keyring" "$key" || return 1
+    gpgv --keyring "${file}.keyring" "$signature" "$file" 2>/dev/null
+}
+
 fetch_latest_version() {
     local final_url=""
 
@@ -239,6 +256,13 @@ fetch_latest_version() {
     printf '%s' "${final_url#v}"
 }
 
+# A copy installed by a pacman package is updated with that package: the
+# installer would put a second one in /usr/local, ahead of it in PATH.
+owner_package() {
+    command -v pacman >/dev/null 2>&1 || return 1
+    pacman -Qoq -- "${SLEEP_AUR_ROOT}/VERSION" 2>/dev/null
+}
+
 check_for_updates() {
     local interval=${UPDATE_CHECK_INTERVAL:-7200}
     local cache_file="${STATE_DIR}/update-check"
@@ -251,6 +275,7 @@ check_for_updates() {
     [[ ${UPDATE_CHECK:-1} == 1 ]] || return 0
     (( QUIET )) && return 0
     command -v curl >/dev/null 2>&1 || return 0
+    owner_package >/dev/null && return 0
 
     [[ $interval =~ ^[0-9]+$ ]] || interval=7200
 

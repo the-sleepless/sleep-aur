@@ -94,7 +94,7 @@ section() {
 prompt_yes_no() {
     local question=$1
     local default=${2:-n}
-    local hint="[s/N]"
+    local hint="[y/N]"
     local answer=""
 
     if (( ASSUME_YES )); then
@@ -105,12 +105,12 @@ prompt_yes_no() {
         return 1
     fi
 
-    [[ $default == "s" ]] && hint="[S/n]"
+    [[ $default == "y" ]] && hint="[Y/n]"
 
     read -r -p "${question} ${hint} " answer || return 1
     answer=${answer:-$default}
 
-    [[ $answer =~ ^[SsYy]$ ]]
+    [[ $answer =~ ^([Yy]|[Yy][Ee][Ss])$ ]]
 }
 
 draw_progress() {

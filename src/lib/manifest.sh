@@ -93,6 +93,9 @@ manifest_write() {
     if [[ $previous_reason == "explicit" && $reason == "dependency" ]]; then
         reason="explicit"
     fi
+    if [[ ${AUR_KEEP_REASON:-0} == 1 && -n $previous_reason ]]; then
+        reason=$previous_reason
+    fi
 
     version=$(installed_version "$pkgname")
     if [[ -z $version ]]; then

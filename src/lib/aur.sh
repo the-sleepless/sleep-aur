@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 AUR_RESULT_NAMES=()
+AUR_RESULT_LABELS=()
+AUR_RESULT_DETAILS=()
 AUR_SELECTED=""
 
 aur_curl() {
@@ -43,20 +45,17 @@ aur_search() {
     local json=""
     local error=""
     local count=0
-    local row=""
     local name=""
     local version=""
     local desc=""
     local votes=""
-    local i=0
-    local -a rows=()
-    local -a exact=()
-    local -a bins=()
-    local -a rest=()
 
     log_info "Searching for '${query}' in the AUR..."
 
     AUR_SELECTED=""
+    AUR_RESULT_NAMES=()
+    AUR_RESULT_LABELS=()
+    AUR_RESULT_DETAILS=()
 
     if ! json=$(aur_search_json "$query"); then
         log_error "Failed to query the AUR API."
@@ -75,52 +74,41 @@ aur_search() {
         return 1
     fi
 
-    mapfile -t rows < <(
-        jq -r '.results[] |
-            [.Name, .Version, (.Description // ""), ((.NumVotes // 0) | tostring)] |
-            join("\u001f")' <<<"$json" 2>/dev/null
-    ) || true
+    # The exact name first, then by votes. Control characters are removed
+    # because anyone can write an AUR description.
+    while IFS=$'\x1f' read -r name version votes desc; do
+        AUR_RESULT_NAMES+=("$name")
+        AUR_RESULT_LABELS+=("${name} ${version}  ${votes} votes")
+        AUR_RESULT_DETAILS+=("$desc")
+    done < <(
+        jq -r --arg query "$query" '.results
+            | sort_by([(.Name != $query), -(.NumVotes // 0), .Name])[]
+            | [.Name, .Version, ((.NumVotes // 0) | tostring), (.Description // "")]
+            | map(gsub("[[:cntrl:]]"; " "))
+            | join("\u001f")' <<<"$json" 2>/dev/null
+    )
 
-    for row in "${rows[@]}"; do
-        IFS=$'\x1f' read -r name version desc votes <<<"$row"
-        if [[ $name == "$query" ]]; then
-            exact+=("$row")
-        elif [[ $name == *-bin ]]; then
-            bins+=("$row")
-        else
-            rest+=("$row")
-        fi
-    done
+    ((${#AUR_RESULT_NAMES[@]} > 0))
+}
 
-    rows=("${exact[@]}" "${bins[@]}" "${rest[@]}")
-
-    AUR_RESULT_NAMES=()
+aur_print_results() {
+    local i=0
+    local name=""
+    local rest=""
 
     printf '\n'
     printf '%s\n' "$(paint "$BOLD" "Packages found:")"
     printf '\n'
 
-    for row in "${rows[@]}"; do
-        IFS=$'\x1f' read -r name version desc votes <<<"$row"
+    for i in "${!AUR_RESULT_NAMES[@]}"; do
+        name=${AUR_RESULT_NAMES[i]}
+        rest=${AUR_RESULT_LABELS[i]#"$name "}
 
-        AUR_RESULT_NAMES+=("$name")
+        printf '  %2d) %s %s\n' "$((i + 1))" "$(paint "$GREEN" "$name")" "$(paint "$GRAY" "$rest")"
 
-        printf '  %2d) %s %s' \
-            "$((i + 1))" \
-            "$(paint "$GREEN" "$name")" \
-            "$(paint "$GRAY" "$version")"
-
-        if [[ $name == *-bin ]]; then
-            printf ' %s' "$(paint "$CYAN" "(bin)")"
+        if [[ -n ${AUR_RESULT_DETAILS[i]} ]]; then
+            printf '      %s\n' "${AUR_RESULT_DETAILS[i]}"
         fi
-
-        printf '  %s\n' "$(paint "$GRAY" "${votes} votes")"
-
-        if [[ -n $desc ]]; then
-            printf '      %s\n' "$desc"
-        fi
-
-        i=$((i + 1))
     done
 
     printf '\n'
@@ -139,6 +127,17 @@ aur_select() {
         return 0
     fi
 
+    if tui_available; then
+        TUI_ITEMS=("${AUR_RESULT_LABELS[@]}")
+        TUI_DETAILS=("${AUR_RESULT_DETAILS[@]}")
+        tui_select "Select a package to install" 0 || return 1
+        AUR_SELECTED=${AUR_RESULT_NAMES[TUI_PICKED[0]]}
+        log_info "Selected: ${AUR_SELECTED}"
+        return 0
+    fi
+
+    aur_print_results
+
     while true; do
         read -r -p "Select a package (0 cancels) > " choice || return 1
 
@@ -154,6 +153,17 @@ aur_select() {
 
         log_warn "Invalid option."
     done
+}
+
+# Packages that declare "provides" for a name no package has, most voted first.
+aur_providers() {
+    local json=""
+
+    json=$(aur_curl \
+        --data-urlencode "arg=$1" \
+        "${AUR_RPC}/?v=5&type=search&by=provides") || return 1
+
+    jq -r '.results | sort_by(-(.NumVotes // 0))[] | .Name' <<<"$json" 2>/dev/null
 }
 
 aur_exists() {

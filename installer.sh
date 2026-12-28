@@ -5,6 +5,10 @@ REPO="${SLEEP_AUR_REPO:-the-sleepless/sleep-aur}"
 PREFIX="${PREFIX:-/usr/local}"
 SUDO_CMD="${SUDO_CMD:-sudo}"
 
+# ASCII-armored public key that signs releases. While it is empty, releases are
+# only checked against their SHA-256. Must match src/release-key.asc.
+RELEASE_KEY=""
+
 TARGET_ROOT="${PREFIX}/lib/sleep-aur"
 TARGET_VERSIONS="${TARGET_ROOT}/versions"
 TARGET_CURRENT="${TARGET_ROOT}/current"
@@ -568,6 +572,12 @@ verify_archive() {
     )
 }
 
+verify_archive_signature() {
+    printf '%s\n' "$RELEASE_KEY" | gpg --batch --yes --dearmor -o "${TMP_DIR}/release.gpg" &&
+        gpgv --keyring "${TMP_DIR}/release.gpg" \
+            "${TMP_DIR}/sleep-aur.tar.gz.sig" "${TMP_DIR}/sleep-aur.tar.gz" 2>/dev/null
+}
+
 extract_archive() {
     local archive=$1
 
@@ -599,6 +609,15 @@ download_release() {
 
     if ! run_progress 50 "Verifying SHA-256" verify_archive; then
         die "Checksum verification failed. Installation aborted."
+    fi
+
+    if [[ -n $RELEASE_KEY ]]; then
+        command -v gpgv >/dev/null 2>&1 || die "gpgv (package gnupg) is needed to verify the release."
+        download_file "${archive}.sig" "${base_url}/sleep-aur.tar.gz.sig" ||
+            die "This release has no signature. Installation aborted."
+        if ! run_progress 55 "Verifying signature" verify_archive_signature; then
+            die "Signature verification failed. Installation aborted."
+        fi
     fi
 
     mkdir -p -- "${TMP_DIR}/src"

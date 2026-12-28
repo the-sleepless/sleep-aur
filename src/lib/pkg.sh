@@ -1,16 +1,35 @@
 #!/usr/bin/env bash
 
+# Architecture makepkg builds for, which decides the depends_<arch> arrays used.
+build_arch() {
+    local conf=${MAKEPKG_CONF:-/etc/makepkg.conf}
+    local arch=""
+
+    if [[ -r $conf ]]; then
+        # shellcheck source=/dev/null
+        arch=$(set +eu; source "$conf" >/dev/null 2>&1; printf '%s' "${CARCH:-}")
+    fi
+    [[ -n $arch ]] || arch=$(uname -m)
+    printf '%s' "$arch"
+}
+
 collect_deps() {
     local dir=$1
+    local arch=""
+
+    arch=$(build_arch)
 
     (
         cd "$dir" || exit 1
         LC_ALL=C makepkg --printsrcinfo 2>/dev/null
-    ) | awk -F' = ' '
+    ) | awk -F' = ' -v arch="$arch" '
+        BEGIN {
+            wanted = "^(depends|makedepends|checkdepends)(_" arch ")?$"
+        }
         {
             sub(/^[ \t]+/, "", $1)
         }
-        $1 ~ /^(depends|makedepends|checkdepends)(_[A-Za-z0-9_]+)?$/ &&
+        $1 ~ wanted &&
         $2 != "" {
             print $2
         }
@@ -44,6 +63,47 @@ progress_for_line() {
     draw_progress "$percent" "$step"
 }
 
+# A dependency that no package is named after. Picking who provides it is the
+# user's call, so -y and runs without a terminal stop here.
+choose_provider() {
+    local dep=$1
+    local name=""
+    local choice=""
+    local i=0
+    local -a providers=()
+
+    AUR_PROVIDER=""
+    name=$(dep_name "$dep")
+    mapfile -t providers < <(aur_providers "$name" | grep -E '^[a-z0-9@_+][a-z0-9@._+-]*$' || true)
+
+    if ((${#providers[@]} == 0)); then
+        log_error "Dependency not found in the repositories or the AUR: ${dep}"
+        return 1
+    fi
+
+    if (( ASSUME_YES )) || ! has_tty; then
+        log_error "${dep} is only provided by these AUR packages: ${providers[*]}"
+        log_error "Install one of them first, then run this again."
+        return 1
+    fi
+
+    if tui_available; then
+        TUI_ITEMS=("${providers[@]}")
+        TUI_DETAILS=()
+        tui_select "Which package should provide ${dep}?" 0 || return 1
+        AUR_PROVIDER=${providers[TUI_PICKED[0]]}
+        return 0
+    fi
+
+    printf '\nAUR packages that provide %s:\n' "$dep" >&2
+    for i in "${!providers[@]}"; do
+        printf '  %2d) %s\n' "$((i + 1))" "${providers[i]}" >&2
+    done
+    read -r -p "Select a provider (0 cancels) > " choice || return 1
+    [[ $choice =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#providers[@]} )) || return 1
+    AUR_PROVIDER=${providers[choice - 1]}
+}
+
 resolve_dependencies() {
     local dir=$1
     local pkgbase=$2
@@ -55,6 +115,8 @@ resolve_dependencies() {
     local -a missing=()
     local -a repo_deps=()
     local -a aur_deps=()
+    local -a aur_pkgs=()
+    local i=0
     local -A local_pkgs=()
 
     mapfile -t deps < <(collect_deps "$dir" | sort -u) || true
@@ -101,8 +163,12 @@ resolve_dependencies() {
             repo_deps+=("$dep")
         elif aur_exists "$name"; then
             aur_deps+=("$dep")
+            aur_pkgs+=("$name")
+        elif choose_provider "$dep"; then
+            aur_deps+=("$dep")
+            aur_pkgs+=("$AUR_PROVIDER")
         else
-            log_warn "Dependency not found in repositories or the AUR: ${dep}"
+            return 1
         fi
     done
 
@@ -114,9 +180,9 @@ resolve_dependencies() {
         fi
     fi
 
-    for dep in "${aur_deps[@]}"; do
-        name=$(dep_name "$dep")
-        [[ -n $name ]] || continue
+    for i in "${!aur_deps[@]}"; do
+        dep=${aur_deps[i]}
+        name=${aur_pkgs[i]}
         if dependency_satisfied "$dep"; then
             continue
         fi
@@ -124,7 +190,6 @@ resolve_dependencies() {
         if ! (
             SUDO_KEEPALIVE_PID=""
             TEMP_DIRS=()
-            EDIT_PKGBUILD=0
             AUR_VISIT_STACK="${AUR_VISIT_STACK:+${AUR_VISIT_STACK},}${pkgbase}"
             trap cleanup EXIT
             install_aur_package "$name" dependency 1
@@ -207,12 +272,8 @@ pkg_build_and_install() {
 
     AUR_BUILD_COMMIT=$(git -C "${work}/src" rev-parse --short HEAD 2>/dev/null || true)
 
-    if (( EDIT_PKGBUILD )) || [[ ${SLEEP_AUR_REVIEW:-0} == "1" ]]; then
-        "${EDITOR:-vi}" "${work}/src/PKGBUILD" || true
-        if ! prompt_yes_no "Continue building ${pkgbase}?" "s"; then
-            log_warn "Build cancelled."
-            return 1
-        fi
+    if ! review_package "$pkgbase" "${work}/src" "$work"; then
+        return 1
     fi
 
     log_info "Resolving dependencies for ${pkgbase}..."
@@ -325,6 +386,10 @@ pkg_build_and_install() {
 
     if ((${#installed_names[@]} > 0)); then
         log_ok "Installed: ${installed_names[*]}"
+    fi
+
+    if ! save_reviewed "$pkgbase" "$work"; then
+        log_warn "Could not keep the reviewed files of ${pkgbase}."
     fi
 
     ln -sfn "${log##*/}" "${LOG_DIR}/${pkgbase}.latest.log"
