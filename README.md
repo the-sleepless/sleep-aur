@@ -27,7 +27,7 @@ Most AUR helpers are large applications. sleep-aur is small enough to read:
 
 - Written in Bash, with no `eval`.
 - Packages are tracked in a JSON database you can read.
-- Lets you review a `PKGBUILD` with `--edit` or `SLEEP_AUR_REVIEW=1`.
+- Shows you the package files before the first build, and what changed before an update.
 - Follows the XDG base directory specification.
 
 If you need binary repository support or parallel builds, `yay` or `paru` may be a better fit.
@@ -108,6 +108,8 @@ sleep-aur
 | `self update` | Download and run the latest installer. |
 | `self uninstall` | Remove the current installation. |
 
+A copy installed by a pacman package, as on Zzzyra, is updated and removed with that package: it does not check for new releases, and `self update` and `self uninstall` refuse.
+
 ### Examples
 
 ```bash
@@ -127,7 +129,15 @@ sleep-aur clean builds logs
 
 `install -y <package>` installs an exact package name without showing the search menu and without confirmation prompts.
 
-`install --edit <package>` opens the `PKGBUILD` in your editor before building.
+`install --edit <package>` also opens the `PKGBUILD` in your editor before building.
+
+### Review before building
+
+Before the first build of a package, sleep-aur shows the files in its AUR repository (`PKGBUILD`, `.install` scripts, patches and the rest) and asks whether to continue. On later builds it shows only the difference from the files you last built, and asks nothing if they are the same. AUR dependencies are reviewed the same way. The copies used for comparison are in `~/.local/state/sleep-aur/reviewed/`.
+
+The review covers what is in the AUR repository, not the sources that `makepkg` downloads while building.
+
+`-y` skips the review. Without `-y`, a build that needs review stops if there is no terminal to ask. To turn the review off, set `SLEEP_AUR_REVIEW=0`.
 
 ### Global options
 
@@ -141,9 +151,11 @@ sleep-aur clean builds logs
 | `-V`, `--version` | Show the version. |
 | `-h`, `--help` | Show help. |
 
-### Interactive mode
+### Menu and lists
 
-Run `sleep-aur` without arguments:
+Run `sleep-aur` without arguments to open a menu with search, update, remove, the installed list and logs. Wherever there is a choice to make, such as search results, you get a list: move with the arrow keys, type to filter, press Enter to confirm or Esc to cancel. Where you can pick several packages, Space marks them.
+
+Without a terminal, with `-y`, or with `SLEEP_AUR_UI=plain`, you get numbered prompts instead. The `aur>` prompt is still there as "Command prompt" in the menu, and is what opens in plain mode:
 
 ```text
 aur> search brave
@@ -152,21 +164,19 @@ aur> list
 aur> exit
 ```
 
-Inside the interactive shell, `search` only lists packages. Use `install <name>` to open the selection menu, or `install -y <name>` to install an exact package directly.
-
 ## How it works
 
 1. Resolve the AUR `PackageBase`.
 2. Clone the repository with `git clone --depth 1`.
-3. Read dependencies with `makepkg --printsrcinfo`.
-4. Install repository dependencies and recursive AUR dependencies.
+3. Read dependencies with `makepkg --printsrcinfo`, keeping those for your architecture.
+4. Install repository dependencies and recursive AUR dependencies. If a name is only listed under `provides` in the AUR, you choose which package supplies it.
 5. Build with `makepkg`.
 6. Discover generated packages with `makepkg --packagelist`.
 7. Install packages with `pacman -U`.
 8. Register every generated `pkgname` in the JSON database.
 9. Remove the temporary directory unless `KEEP_BUILDS=1` is set.
 
-Split packages are installed together. Generated debug packages are skipped unless `INSTALL_DEBUG=1`.
+Split packages are built once and installed together. If one package fails during `update`, the others still run and the failures are listed at the end. Generated debug packages are skipped unless `INSTALL_DEBUG=1`.
 
 Existing manifests from the old `~/.local/share/sleep-aur/installed/` layout are migrated automatically to the new JSON database.
 
@@ -183,9 +193,12 @@ Existing manifests from the old `~/.local/share/sleep-aur/installed/` layout are
 │       ├── ui.sh
 │       ├── manifest.sh
 │       ├── aur.sh
+│       ├── review.sh
 │       ├── pkg.sh
+│       ├── tui.sh
 │       └── commands.sh
 ├── tests/
+├── docs/ARCHITECTURE.md
 ├── .github/workflows/
 ├── README.md
 └── LICENSE
@@ -223,7 +236,7 @@ LOG_RETENTION=20
 INSTALL_DEBUG=0
 MAKEPKG_FLAGS=(-c --noconfirm)
 AUR_RPC=https://aur.archlinux.org/rpc
-SLEEP_AUR_REVIEW=0
+SLEEP_AUR_REVIEW=1
 UPDATE_CHECK=1
 UPDATE_CHECK_INTERVAL=7200
 ```
@@ -236,7 +249,8 @@ UPDATE_CHECK_INTERVAL=7200
 | `INSTALL_DEBUG` | Install generated debug packages when set to `1`. |
 | `MAKEPKG_FLAGS` | Extra flags passed to `makepkg`. |
 | `AUR_RPC` | AUR RPC endpoint. |
-| `SLEEP_AUR_REVIEW` | Review the `PKGBUILD` before every build when set to `1`. |
+| `SLEEP_AUR_UI` | Set to `plain` for numbered prompts instead of lists. |
+| `SLEEP_AUR_REVIEW` | Show new or changed package files before building (default: `1`). `0` turns it off. |
 | `UPDATE_CHECK` | Check for a new sleep-aur release when running commands (default: `1`). |
 | `UPDATE_CHECK_INTERVAL` | Seconds between update checks (default: `7200`, or 2 hours). |
 
@@ -245,8 +259,8 @@ The configuration file is loaded as shell code and belongs to the user. Review t
 ## Security
 
 - The AUR contains user-submitted content. Review the `PKGBUILD` for unknown packages, especially before the first installation.
-- Use `--edit` or set `SLEEP_AUR_REVIEW=1` to review packages before building.
-- The installer downloads releases over HTTPS and verifies SHA-256 checksums before installing.
+- New and changed package files are shown before building, unless you pass `-y` or set `SLEEP_AUR_REVIEW=0`.
+- The installer downloads releases over HTTPS and verifies SHA-256 checksums before installing. If the project has a signing key, it also verifies the signature (see [docs/RELEASING.md](docs/RELEASING.md)).
 - The helper does not use `eval` and validates package names before using them in paths and commands.
 - `makepkg` runs as the user, never as root.
 - The installer refuses to overwrite a `sleep-aur` binary owned by a pacman package.
@@ -267,6 +281,12 @@ Run the smoke tests:
 ./tests/smoke.sh
 ```
 
+Build small test packages with the real `makepkg` (nothing is installed on your system):
+
+```bash
+./tests/build.sh
+```
+
 Validate syntax:
 
 ```bash
@@ -279,7 +299,7 @@ Lint:
 
 ```bash
 sudo pacman -S --needed shellcheck
-shellcheck -x installer.sh src/sleep-aur src/lib/*.sh tests/smoke.sh
+shellcheck -x -S error installer.sh src/sleep-aur src/lib/*.sh tests/*.sh
 ```
 
 ## Releases
@@ -297,6 +317,7 @@ It publishes:
 - `sleep-aur.tar.gz.sha256`
 - `installer.sh`
 - `installer.sh.sha256`
+- `sleep-aur.tar.gz.sig` and `installer.sh.sig`, when a signing key is configured
 
 The installer downloads `releases/latest/download/sleep-aur.tar.gz` and verifies the matching checksum.
 

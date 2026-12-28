@@ -32,6 +32,7 @@ the test prefix, or bump `src/VERSION`, before reinstalling local changes.
 
 ```bash
 ./tests/smoke.sh
+./tests/build.sh
 ```
 
 Validate syntax:
@@ -45,7 +46,7 @@ bash -n src/lib/*.sh
 Lint:
 
 ```bash
-shellcheck -x installer.sh src/sleep-aur src/lib/*.sh tests/smoke.sh
+shellcheck -x -S error installer.sh src/sleep-aur src/lib/*.sh tests/*.sh
 ```
 
 ## Pull requests
