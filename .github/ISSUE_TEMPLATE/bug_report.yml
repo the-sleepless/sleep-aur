@@ -39,7 +39,7 @@ body:
     attributes:
       label: sleep-aur version
       description: Output of `sleep-aur self version`.
-      placeholder: sleep-aur 3.1.7
+      placeholder: sleep-aur 3.1.9
     validations:
       required: true
 

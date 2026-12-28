@@ -5,9 +5,7 @@
 [![License](https://img.shields.io/github/license/the-sleepless/sleep-aur)](LICENSE)
 [![Bash](https://img.shields.io/badge/language-Bash-4EAA25?logo=gnubash&logoColor=white)](https://www.gnu.org/software/bash/)
 
-> **A minimalist, auditable AUR helper for Arch Linux.**
-
-sleep-aur installs, updates, and removes packages from the [Arch User Repository](https://aur.archlinux.org/) without hiding what is happening. It is designed to be easy to audit, simple to maintain, and clean on your system.
+sleep-aur is a small AUR helper for Arch Linux, written in Bash. It installs, updates and removes packages from the [Arch User Repository](https://aur.archlinux.org/).
 
 - Search the AUR with package versions, descriptions, and votes.
 - Resolve repository and AUR dependencies, including recursive AUR dependencies.
@@ -25,31 +23,14 @@ sleep-aur installs, updates, and removes packages from the [Arch User Repository
 
 ## Why sleep-aur?
 
-Most AUR helpers are large applications. sleep-aur deliberately stays small and auditable:
+Most AUR helpers are large applications. sleep-aur is small enough to read:
 
-- Written in Bash, with no `eval` and a small code surface.
-- Packages are tracked in a readable JSON database, not an opaque format.
-- Builds happen in temporary directories and are cleaned automatically.
-- The installer and the release archive are verified with SHA-256.
-- Follows the XDG base directory specification.
-- Handles split packages and recursive AUR dependencies.
+- Written in Bash, with no `eval`.
+- Packages are tracked in a JSON database you can read.
 - Lets you review a `PKGBUILD` with `--edit` or `SLEEP_AUR_REVIEW=1`.
+- Follows the XDG base directory specification.
 
-If you need advanced features such as binary repository support or parallel builds, mature helpers like `yay` or `paru` may be a better fit. sleep-aur focuses on being easy to read, audit, and maintain.
-
-## At a glance
-
-| | |
-| --- | --- |
-| Language | Bash 5+ |
-| Package database | JSON |
-| AUR dependency resolution | Recursive |
-| Split packages | Yes |
-| PKGBUILD review | `--edit`, `SLEEP_AUR_REVIEW=1` |
-| Installer verification | SHA-256 |
-| Configuration | XDG base directory |
-
----
+If you need binary repository support or parallel builds, `yay` or `paru` may be a better fit.
 
 ## Installation
 
@@ -100,8 +81,6 @@ To uninstall:
 ./installer.sh --uninstall
 ./installer.sh --uninstall --purge
 ```
-
----
 
 ## Usage
 
@@ -175,8 +154,6 @@ aur> exit
 
 Inside the interactive shell, `search` only lists packages. Use `install <name>` to open the selection menu, or `install -y <name>` to install an exact package directly.
 
----
-
 ## How it works
 
 1. Resolve the AUR `PackageBase`.
@@ -192,8 +169,6 @@ Inside the interactive shell, `search` only lists packages. Use `install <name>`
 Split packages are installed together. Generated debug packages are skipped unless `INSTALL_DEBUG=1`.
 
 Existing manifests from the old `~/.local/share/sleep-aur/installed/` layout are migrated automatically to the new JSON database.
-
----
 
 ## Project layout
 
@@ -216,8 +191,6 @@ Existing manifests from the old `~/.local/share/sleep-aur/installed/` layout are
 └── LICENSE
 ```
 
----
-
 ## Directories
 
 sleep-aur follows the XDG base directory specification:
@@ -231,8 +204,6 @@ sleep-aur follows the XDG base directory specification:
 | Lock file | `${XDG_RUNTIME_DIR:-...}/sleep-aur/lock` |
 
 The installer does not remove state, databases, or logs when updating.
-
----
 
 ## Configuration
 
@@ -271,8 +242,6 @@ UPDATE_CHECK_INTERVAL=7200
 
 The configuration file is loaded as shell code and belongs to the user. Review third-party configuration before using it.
 
----
-
 ## Security
 
 - The AUR contains user-submitted content. Review the `PKGBUILD` for unknown packages, especially before the first installation.
@@ -283,8 +252,6 @@ The configuration file is loaded as shell code and belongs to the user. Review t
 - The installer refuses to overwrite a `sleep-aur` binary owned by a pacman package.
 
 To report a vulnerability privately, see [SECURITY.md](SECURITY.md).
-
----
 
 ## Development
 
@@ -315,15 +282,13 @@ sudo pacman -S --needed shellcheck
 shellcheck -x installer.sh src/sleep-aur src/lib/*.sh tests/smoke.sh
 ```
 
----
-
 ## Releases
 
 The release workflow at `.github/workflows/release.yml` runs on `v*` tags:
 
 ```bash
-git tag v3.1.0
-git push origin v3.1.0
+git tag v<version>
+git push origin v<version>
 ```
 
 It publishes:
@@ -335,13 +300,9 @@ It publishes:
 
 The installer downloads `releases/latest/download/sleep-aur.tar.gz` and verifies the matching checksum.
 
----
-
 ## Contributing
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, tests, and guidelines.
-
----
 
 ## License
 

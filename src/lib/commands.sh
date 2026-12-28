@@ -731,7 +731,7 @@ cmd_clean() {
                 ;;
             pacman)
                 if (( DRY_RUN )); then
-                    log_info "DRY-RUN: limparia o cache do pacman."
+                    log_info "DRY-RUN: would clean the pacman cache."
                     continue
                 fi
 

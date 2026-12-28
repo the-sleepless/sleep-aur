@@ -60,7 +60,7 @@ shellcheck -x installer.sh src/sleep-aur src/lib/*.sh tests/smoke.sh
 Releases are cut from tags matching `src/VERSION`:
 
 ```bash
-git tag v3.1.8
-git push origin v3.1.8
+git tag v<version>
+git push origin v<version>
 ```
 
